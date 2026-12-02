@@ -226,7 +226,17 @@ pub fn estimate(specs: &Specs, measured: Option<Measured>) -> Estimate {
     } else {
         ("medium", "series-s")
     };
-    let dlss = if series.is_some() { "quality" } else { "off" };
+    // Prefer a lower-cost upscaling mode on weaker GPUs. This only helps when
+    // the GPU is the bottleneck; the game's main CPU thread can still cap native FPS.
+    let dlss = if series.is_none() {
+        "off"
+    } else if weak {
+        "performance"
+    } else if strong {
+        "quality"
+    } else {
+        "balanced"
+    };
     let (preset, console) = if other_card { ("low", "series-s") } else { (preset, console) };
 
     let (score, label, fps, basis) = if let Some(m) = &measured {
@@ -295,7 +305,13 @@ mod tests {
     #[test]
     fn estimates() {
         let weak = pc("NVIDIA GeForce RTX 2060 SUPER", 8000, 16, 16300);
-        assert_eq!(estimate(&weak, None).fps, "About 10 fps");
+        let weak_estimate = estimate(&weak, None);
+        assert_eq!(weak_estimate.fps, "About 10 fps");
+        assert_eq!(weak_estimate.dlss, "performance");
+
+        let mut mid = pc("NVIDIA GeForce RTX 3070", 8000, 16, 32000);
+        mid.cpu = "Intel Core i7".into();
+        assert_eq!(estimate(&mid, None).dlss, "balanced");
         let mut strong = pc("NVIDIA GeForce RTX 4070 SUPER", 12000, 16, 32000);
         strong.cpu = "AMD Ryzen 7 7800X3D 8-Core Processor".into();
         assert_eq!(estimate(&strong, None).label, "Great");
