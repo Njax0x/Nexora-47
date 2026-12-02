@@ -209,8 +209,11 @@ fn log_file(cfg: &Config, kind: &str) -> Result<(std::path::PathBuf, std::fs::Fi
 fn preload(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
     let exe = engine::exe(&cfg.install_dir);
     let (_, mut log) = log_file(cfg, "preload")?;
+    // Keep engine diagnostics as well as progress output; shader and pipeline failures
+    // are commonly reported on stderr, and discarding it made preload failures opaque.
+    let stderr_log = log.try_clone().map_err(|e| format!("could not open preload error log: {e}"))?;
     let mut cmd = command(cfg, specs, &exe);
-    cmd.arg("preload").arg(game_dir).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.arg("preload").arg(game_dir).stdout(Stdio::piped()).stderr(Stdio::from(stderr_log));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the engine: {e}"))?;
     let stdout = child.stdout.take().ok_or("no output from the engine")?;
     *shared.child.lock().unwrap() = Some(child);
