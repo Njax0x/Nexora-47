@@ -218,21 +218,23 @@ pub fn estimate(specs: &Specs, measured: Option<Measured>) -> Estimate {
 
     let references = REFERENCES.iter().map(|(pc, fps)| Reference { pc: (*pc).into(), fps: (*fps).into() }).collect();
     let strong = x3d && ram_ok && series.is_some_and(|s| s >= 4) && gpu.vram_mb >= 11_000;
+    let memory_capable = ram_ok && series.is_some_and(|s| s >= 4) && gpu.vram_mb >= 11_000;
     let weak = !ram_ok || series.is_none_or(|s| s <= 2) || gpu.vram_mb < 8000;
-    let (preset, console) = if strong {
+    // Follow Foxhound's published 12 GB / 32 GB recommendation: Series X at 1440p,
+    // DLSS Balanced, with frame generation left off until rendered 30 fps is steady.
+    let (preset, console) = if memory_capable {
         ("medium", "series-x")
     } else if weak {
         ("low", "series-s")
     } else {
         ("medium", "series-s")
     };
-    // Prefer a lower-cost upscaling mode on weaker GPUs. This only helps when
-    // the GPU is the bottleneck; the game's main CPU thread can still cap native FPS.
+    // Prefer Performance only when memory is constrained; 12-16 GB cards start at Balanced.
     let dlss = if series.is_none() {
         "off"
     } else if weak {
         "performance"
-    } else if strong {
+    } else if gpu.vram_mb >= 20_000 {
         "quality"
     } else {
         "balanced"
@@ -315,6 +317,10 @@ mod tests {
         let mut strong = pc("NVIDIA GeForce RTX 4070 SUPER", 12000, 16, 32000);
         strong.cpu = "AMD Ryzen 7 7800X3D 8-Core Processor".into();
         assert_eq!(estimate(&strong, None).label, "Great");
+        let mut zen3 = pc("NVIDIA GeForce RTX 5070", 12000, 24, 32000);
+        zen3.cpu = "AMD Ryzen 9 5900X 12-Core Processor".into();
+        let recommendation = estimate(&zen3, None);
+        assert_eq!((recommendation.console.as_str(), recommendation.dlss.as_str()), ("series-x", "balanced"));
         let m = Measured { median: 10.5, low: 3.1, high: 12.4, samples: 111, when: 0 };
         let e = estimate(&weak, Some(m));
         assert_eq!((e.label.as_str(), e.fps.as_str()), ("Struggles", "10 fps"));
