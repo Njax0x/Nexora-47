@@ -323,11 +323,39 @@ pub fn run(app: AppHandle, shared: Arc<Shared>) {
     }
 }
 
+fn play_without_engine(app: &AppHandle, shared: &Shared, game_dir: &Path) -> Result<(), String> {
+    let exe = game_dir.join(GAME_EXE);
+    let child = Command::new(&exe)
+        .current_dir(game_dir)
+        .spawn()
+        .map_err(|e| format!("could not start the original game: {e}"))?;
+    *shared.child.lock().unwrap() = Some(child);
+    emit_status(app, "running", "Playing the original game. Engine enhancements are not included in this build.");
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut slot = shared.child.lock().unwrap();
+        match slot.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(Some(_))) | Some(Err(_)) => {
+                *slot = None;
+                return Ok(());
+            }
+            Some(Ok(None)) => continue,
+            None => return Ok(()),
+        }
+    }
+}
+
 fn steps(app: &AppHandle, shared: &Shared) -> Result<(), String> {
     let mut cfg = Config::load();
     let game_dir = cfg.game_dir.clone().ok_or("Add your build first.")?;
     if !game_dir.join(GAME_EXE).is_file() {
         return Err(format!("{GAME_EXE} is no longer in the build folder."));
+    }
+    // A launcher build without the optional engine can still start the user's own game copy.
+    // This keeps basic play available without downloading or substituting a blocked engine.
+    if !engine::bundled() {
+        emit_progress(app, "game", "Starting the original game", String::new(), 0, 0);
+        return play_without_engine(app, shared, &game_dir);
     }
     let specs = system::specs();
     emit_status(app, "preparing", "Getting ready");
