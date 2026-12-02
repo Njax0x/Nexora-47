@@ -2,6 +2,7 @@ use crate::download;
 use crate::launch::emit_progress;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
@@ -92,8 +93,18 @@ fn sha256_hex(digest: &str) -> Option<String> {
 }
 
 fn sha256(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+    // Hash large release binaries incrementally instead of loading the whole executable into RAM.
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn old_copy(exe: &Path) -> PathBuf {
@@ -128,7 +139,14 @@ pub fn install(app: &AppHandle) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&fresh);
         return Err("The download was incomplete. Try again.".into());
     }
-    if sha256(&fresh)? != update.digest {
+    let downloaded_digest = match sha256(&fresh) {
+        Ok(digest) => digest,
+        Err(error) => {
+            let _ = std::fs::remove_file(&fresh);
+            return Err(format!("could not verify the downloaded file: {error}"));
+        }
+    };
+    if downloaded_digest != update.digest {
         let _ = std::fs::remove_file(&fresh);
         return Err("The download did not match the release. Try again.".into());
     }
