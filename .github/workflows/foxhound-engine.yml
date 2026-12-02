@@ -1,0 +1,72 @@
+name: Foxhound engine bundle
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "launcher/**"
+      - ".github/workflows/foxhound-engine.yml"
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "launcher/**"
+      - ".github/workflows/foxhound-engine.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-bundle:
+    name: Build Nexora with pinned Foxhound engine
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out Nexora
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+
+      - name: Build Foxhound engine from source
+        shell: pwsh
+        run: ./engine/build-foxhound.ps1
+
+      - name: Install launcher dependencies
+        working-directory: launcher
+        run: npm ci
+
+      - name: Build portable Windows launcher with embedded engine
+        working-directory: launcher
+        run: npm run release
+
+      - name: Verify bundled engine metadata
+        shell: pwsh
+        run: |
+          $root = "launcher/src-tauri/resources/engine"
+          $exe = Join-Path $root "victory.exe"
+          $meta = Get-Content (Join-Path $root "engine.txt")
+          if (-not (Test-Path $exe)) { throw "victory.exe was not built" }
+          if ($meta.Count -lt 3) { throw "engine.txt is incomplete" }
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $meta[1].Trim()) { throw "victory.exe SHA-256 does not match engine.txt" }
+          Write-Host "Verified Foxhound engine $($meta[0]) ($actual)"
+
+      - name: Upload experimental portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora-Foxhound-Windows
+          path: |
+            launcher/src-tauri/target/release/leila.exe
+            launcher/src-tauri/resources/engine/engine.txt
+            launcher/src-tauri/resources/engine/LICENSE.txt
+            launcher/src-tauri/resources/engine/THIRD_PARTY_NOTICES.md
+            engine/FOXHOUND_BASE
+          if-no-files-found: error
+          retention-days: 14
