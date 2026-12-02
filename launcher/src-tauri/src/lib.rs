@@ -86,7 +86,7 @@ fn save_options(options: Options, shared: State<Arc<Shared>>) -> Result<View, St
     let mut cfg = Config::load();
     cfg.options = options;
     cfg.save()?;
-    let _ = game_settings::apply(&cfg.data_dir(), &cfg.options);
+    game_settings::apply(&cfg.data_dir(), &cfg.options)?;
     Ok(view(&shared))
 }
 
