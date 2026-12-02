@@ -199,7 +199,7 @@ pub fn estimate(specs: &Specs, measured: Option<Measured>) -> Estimate {
     }
     let other_card = series.is_none() && specs.gpu.is_some();
     if other_card {
-        notes.push("Not an NVIDIA RTX card: no DLSS and no frame generation, use the Series S profile. Not tested on AMD or Intel yet.".into());
+        notes.push("Not an NVIDIA RTX card: DLSS is unavailable; FSR 3 frame generation may work with Series S upscaling and the FidelityFX runtime. AMD and Intel are not tested.".into());
     }
     if !ram_ok {
         notes.push(format!(
@@ -213,7 +213,7 @@ pub fn estimate(specs: &Specs, measured: Option<Measured>) -> Estimate {
     notes.push("Your CPU limits the frame rate more than graphics settings do.".into());
     notes.push("The game runs at 30 fps at most.".into());
     if series.is_some_and(|s| s < 4) {
-        notes.push("DLSS frame generation needs an RTX 40 or 50. FSR 3 works with DLSS on.".into());
+        notes.push("DLSS frame generation needs an RTX 40 or 50. FSR 3 can use the Series S upscaling path.".into());
     }
 
     let references = REFERENCES.iter().map(|(pc, fps)| Reference { pc: (*pc).into(), fps: (*fps).into() }).collect();
