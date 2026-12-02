@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tshadofr/Leila/releases/latest"><img src="https://img.shields.io/badge/Download-leila.exe-111111?style=for-the-badge&logo=windows&logoColor=white" alt="Download leila.exe"></a>
+  <a href="https://github.com/Njax0x/Nexora-47/releases/latest"><img src="https://img.shields.io/badge/Download-leila.exe-111111?style=for-the-badge&logo=windows&logoColor=white" alt="Download leila.exe"></a>
   <a href="https://discord.gg/5TTPDJ26z"><img src="https://img.shields.io/badge/Discord-Join%20the%20Leila%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Leila Discord"></a>
 </p>
 
@@ -20,7 +20,7 @@
 
 ## How to use
 
-1. Download `leila.exe` from [Releases](https://github.com/tshadofr/Leila/releases/latest). Only get it there, and check its SHA-256 (see [Check your download](#check-your-download)).
+1. Download `leila.exe` from [Releases](https://github.com/Njax0x/Nexora-47/releases/latest). Only get it there, and check its SHA-256 (see [Check your download](#check-your-download)).
 2. Open it and pick your game folder.
 3. Press Play.
 
