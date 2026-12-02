@@ -146,10 +146,12 @@ impl Seek for Remote<'_> {
             SeekFrom::End(n) => i128::from(self.len) + i128::from(n),
             SeekFrom::Current(n) => i128::from(self.pos) + i128::from(n),
         };
-        if next < 0 || next > i128::from(self.len) {
+        // Match std::fs::File semantics: seeking past EOF is valid and the next read returns 0.
+        // ZIP parsers may probe offsets before deciding which part of an archive to read.
+        if next < 0 || next > i128::from(u64::MAX) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "seek is outside the remote file",
+                "seek is outside the supported offset range",
             ));
         }
         self.pos = u64::try_from(next).map_err(std::io::Error::other)?;
