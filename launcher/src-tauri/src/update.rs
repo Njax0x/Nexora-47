@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-const REPO: &str = "tshadofr/Leila";
+const REPO: &str = "Njax0x/Nexora-47";
 const ASSET: &str = "leila.exe";
 
 #[derive(Clone, Serialize)]
