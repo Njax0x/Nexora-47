@@ -38,7 +38,7 @@ export function Play({
   const preset = o.preset === "custom" ? "Custom" : o.preset.charAt(0).toUpperCase() + o.preset.slice(1);
 
   const hint = !view.engineBundled
-    ? "This copy of Leila was built without the engine."
+    ? "Engine enhancements are not included; the launcher can still start your original game."
     : running
       ? status.message
       : preparing
@@ -51,7 +51,7 @@ export function Play({
               ? "The first launch builds shaders. This takes a while."
               : "Ready";
 
-  const label = running ? "Running" : preparing ? (pct != null ? `${pct.toFixed(0)}%` : progress?.label ?? "Getting ready") : hasBuild ? "Launch" : "Add build";
+  const label = running ? "Running" : preparing ? (pct != null ? `${pct.toFixed(0)}%` : progress?.label ?? "Getting ready") : hasBuild ? (view.engineBundled ? "Launch" : "Launch game") : "Add build";
 
   return (
     <div className="page home-page">
@@ -83,7 +83,7 @@ export function Play({
             mode={running ? "running" : preparing ? "busy" : hasBuild ? "launch" : "add"}
             percent={pct}
             label={label.toUpperCase()}
-            disabled={!view.engineBundled || running || preparing}
+            disabled={running || preparing}
             onClick={hasBuild ? onLaunch : onLibrary}
           />
         </div>
