@@ -177,6 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn hashes_files_incrementally() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("nexora-hash-test-{}-{unique}", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+
+        assert_eq!(
+            sha256(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn digests_must_be_sha256() {
         let hex = "a".repeat(64);
         assert_eq!(sha256_hex(&format!("sha256:{}", hex.to_uppercase())), Some(hex.clone()));
