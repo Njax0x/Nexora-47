@@ -168,7 +168,12 @@ async fn install_update(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Resul
             return Err(e);
         }
     };
-    std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?;
+    if let Err(error) = std::process::Command::new(&exe).spawn() {
+        // The executable has already been verified and installed. Keep the current app usable
+        // and release the update lock so the user can close and reopen it manually.
+        *shared.busy.lock().unwrap() = false;
+        return Err(format!("The update was installed, but the app could not restart automatically: {error}. Close and reopen it to use the update."));
+    }
     app.exit(0);
     Ok(())
 }
