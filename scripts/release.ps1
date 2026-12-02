@@ -57,11 +57,11 @@ git -C $root add -A
 git -C $root commit -q -m "Leila $Version"
 git -C $root tag "v$Version"
 git -C $root push -q origin HEAD "v$Version"
-gh release create "v$Version" $exe --repo tshadofr/Leila --title "Leila $Version" --notes $fullNotes
+gh release create "v$Version" $exe --repo Njax0x/Nexora-47 --title "Leila $Version" --notes $fullNotes
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 
 # What the launchers check before they install it: the asset, its size and GitHub's SHA-256 of it.
-$asset = gh api "repos/tshadofr/Leila/releases/tags/v$Version" --jq '.assets[] | select(.name == "leila.exe") | "\(.size) \(.digest)"'
+$asset = gh api "repos/Njax0x/Nexora-47/releases/tags/v$Version" --jq '.assets[] | select(.name == "leila.exe") | "\(.size) \(.digest)"'
 if (-not $asset) { throw 'The release has no leila.exe' }
 $size, $digest = $asset -split ' ', 2
 if ([int64]$size -ne (Get-Item $exe).Length) { throw "The uploaded leila.exe is $size bytes, not $((Get-Item $exe).Length)" }
