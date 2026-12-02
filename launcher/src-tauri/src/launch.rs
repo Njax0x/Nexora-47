@@ -20,7 +20,7 @@ const BASE: &[(&str, &str)] = &[
     ("VICTORY_CARD_REHASH_RUNS", "1"),
     ("VICTORY_JOIN_COPIES", "1"),
     ("VICTORY_CARD_STEPS", "2"),
-    ("VICTORY_CARD_AWAKE", "1"),
+    // Keep VICTORY_CARD_AWAKE unset: its GPU keep-awake compute heartbeat tested slower in-game.
     ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
     ("VICTORY_INDIRECT_WINDOW", "1"),
     ("VICTORY_INDIRECT_BATCH", "2"),
@@ -394,5 +394,15 @@ pub fn stop(shared: &Shared) {
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
+    }
+}
+
+#[cfg(test)]
+mod performance_tests {
+    use super::BASE;
+
+    #[test]
+    fn does_not_force_gpu_keep_awake() {
+        assert!(!BASE.iter().any(|(name, _)| *name == "VICTORY_CARD_AWAKE"));
     }
 }
