@@ -162,11 +162,13 @@ pub fn environment(cfg: &Config, specs: &system::Specs) -> Vec<(String, String)>
     let fsr_dir = engine::fsr_dir(&cfg.install_dir);
     let fsr_ready = engine::fsr_ready(&cfg.install_dir);
     let times = o.frame_gen_x.clamp(2, 6).to_string();
+    let legacy_times = o.frame_gen_x.clamp(2, 4).to_string();
     match o.frame_gen.as_str() {
         "dlss" if dlss => {
             set("VICTORY_FRAMEGEN", "1".into());
-            // Foxhound uses FRAMES (2x-6x on supported RTX 50 cards), not the old FRAMEGEN_X switch.
+            // Foxhound uses FRAMES (2x-6x on RTX 50); keep FRAMEGEN_X for the legacy engine build.
             set("VICTORY_FRAMEGEN_FRAMES", times);
+            set("VICTORY_FRAMEGEN_X", legacy_times);
             set("VICTORY_TEXTURE_ROOM_PERCENT", "80".into());
         }
         "fsr" if fsr_ready && (o.console == "series-s" || dlss) => {
@@ -174,6 +176,7 @@ pub fn environment(cfg: &Config, specs: &system::Specs) -> Vec<(String, String)>
             set("VICTORY_FSR_FRAMEGEN", "1".into());
             set("VICTORY_FIDELITYFX_DIR", fsr_dir.to_string_lossy().into_owned());
             set("VICTORY_FRAMEGEN_FRAMES", "2".into());
+            set("VICTORY_FRAMEGEN_X", "2".into());
             set("VICTORY_TEXTURE_ROOM_PERCENT", "80".into());
         }
         _ => {}
