@@ -42,7 +42,7 @@ fn vc_runtime() -> Option<String> {
 fn page_file() -> (bool, String) {
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management");
-    let Ok(key) = key else { return (true, "Could not read the page file setting".into()) };
+    let Ok(key) = key else { return (false, "Could not read the page file setting".into()) };
     let files: Vec<String> = key.get_value("PagingFiles").unwrap_or_default();
     if files.is_empty() || files.iter().all(|f| f.trim().is_empty()) {
         return (false, "No page file. Set one of 24 GB or more.".into());
@@ -63,7 +63,7 @@ fn page_file() -> (bool, String) {
     }
     if managed {
         (true, "Managed by Windows".into())
-    } else if max_mb >= 16384 {
+    } else if max_mb >= 24576 {
         (true, format!("Up to {} GB", max_mb / 1024))
     } else {
         (false, format!("Up to {} GB. 24 GB or more is recommended.", max_mb / 1024))
@@ -137,7 +137,7 @@ pub fn checks() -> Vec<Check> {
     out.push(check(
         "space",
         "20 GB free for shaders and data",
-        free.is_none_or(|f| f >= 20),
+        free.is_some_and(|f| f >= 20),
         false,
         free.map(|f| format!("{f} GB free on {}", cfg.install_dir.display())).unwrap_or_else(|| "Unknown".into()),
         None,
