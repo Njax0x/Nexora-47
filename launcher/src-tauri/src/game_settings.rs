@@ -93,7 +93,8 @@ pub fn apply(data_dir: &Path, o: &Options) -> Result<usize, String> {
         let mut xml = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
         let backup = file.with_extension("xml.original");
         if !backup.exists() {
-            let _ = std::fs::write(&backup, &xml);
+            std::fs::write(&backup, &xml)
+                .map_err(|e| format!("could not back up {}: {e}", file.display()))?;
         }
         for (path, value) in values(o) {
             if set(&mut xml, path, &value) {
