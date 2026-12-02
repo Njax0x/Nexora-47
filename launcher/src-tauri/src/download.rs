@@ -40,7 +40,11 @@ fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     let value = value.strip_prefix("bytes ")?;
     let (range, total) = value.split_once('/')?;
     let (start, end) = range.split_once('-')?;
-    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+    let (start, end, total) = (start.parse().ok()?, end.parse().ok()?, total.parse().ok()?);
+    if start > end || end >= total {
+        return None;
+    }
+    Some((start, end, total))
 }
 
 impl<'a> Remote<'a> {
@@ -111,7 +115,7 @@ impl<'a> Remote<'a> {
         }
 
         self.buf_start = self.pos;
-        self.fetched += expected;
+        self.fetched = self.fetched.saturating_add(expected);
         (self.progress)(self.fetched);
         self.buf = data;
         Ok(())
@@ -193,10 +197,18 @@ pub fn streamline(into: &Path, report: &mut dyn FnMut(u64, u64)) -> Result<(), S
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         let part = into.join(format!("{target}.part"));
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-        out.flush().map_err(|e| e.to_string())?;
+        let write_result = std::io::copy(&mut entry, &mut out)
+            .and_then(|_| out.flush())
+            .map_err(|e| e.to_string());
         drop(out);
-        std::fs::rename(&part, into.join(&target)).map_err(|e| e.to_string())?;
+        if let Err(error) = write_result {
+            let _ = std::fs::remove_file(&part);
+            return Err(error);
+        }
+        if let Err(error) = replace_file(&part, &into.join(&target)) {
+            let _ = std::fs::remove_file(&part);
+            return Err(error);
+        }
     }
     if !into.join("sl.interposer.dll").is_file() {
         return Err("NVIDIA's archive did not have the DLSS files".into());
@@ -206,6 +218,31 @@ pub fn streamline(into: &Path, report: &mut dyn FnMut(u64, u64)) -> Result<(), S
 
 pub fn streamline_ready(dir: &Path) -> bool {
     STREAMLINE_FILES.iter().all(|f| dir.join(f).is_file())
+}
+
+/// Replace a downloaded file without discarding the previous copy if the final rename fails.
+/// This also supports Windows, where rename does not replace an existing destination.
+fn replace_file(part: &Path, to: &Path) -> Result<(), String> {
+    if !to.exists() {
+        return std::fs::rename(part, to).map_err(|e| e.to_string());
+    }
+
+    let backup = to.with_extension("previous");
+    if backup.exists() {
+        std::fs::remove_file(&backup).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(to, &backup).map_err(|e| e.to_string())?;
+
+    match std::fs::rename(part, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(backup);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::rename(&backup, to);
+            Err(error.to_string())
+        }
+    }
 }
 
 pub fn file(url: &str, to: &Path, report: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
@@ -224,17 +261,33 @@ pub fn file(url: &str, to: &Path, report: &mut dyn FnMut(u64, u64)) -> Result<()
     let mut reader = response.body_mut().as_reader();
     let mut buf = vec![0u8; 256 * 1024];
     let mut got = 0u64;
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let transfer = (|| -> Result<(), String> {
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            got = got.saturating_add(n as u64);
+            report(got, total.max(got));
         }
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        got += n as u64;
-        report(got, total.max(got));
-    }
+        out.flush().map_err(|e| e.to_string())?;
+        if got == 0 || (total > 0 && got != total) {
+            return Err("the downloaded file was empty or incomplete".into());
+        }
+        Ok(())
+    })();
     drop(out);
-    std::fs::rename(&part, to).map_err(|e| e.to_string())
+
+    if let Err(error) = transfer {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
+    if let Err(error) = replace_file(&part, to) {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -252,6 +305,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_only_valid_content_ranges() {
+        assert_eq!(parse_content_range("bytes 0-4194303/10000000"), Some((0, 4_194_303, 10_000_000)));
+        assert_eq!(parse_content_range("bytes 4194304-5000000/10000000"), Some((4_194_304, 5_000_000, 10_000_000)));
+        assert_eq!(parse_content_range("bytes */10000000"), None);
+        assert_eq!(parse_content_range("0-10/100"), None);
+        assert_eq!(parse_content_range("bytes 10-2/100"), None);
+        assert_eq!(parse_content_range("bytes 0-100/100"), None);
+        assert_eq!(parse_content_range("bytes 0-0/0"), None);
+        assert_eq!(parse_content_range("bytes 0-10/*"), None);
+        assert_eq!(parse_content_range("bytes x-y/z"), None);
+    }
+
+    #[test]
     #[ignore]
     fn downloads_streamline() {
         let dir = std::path::PathBuf::from(std::env::var("LEILA_TEST_DIR").expect("LEILA_TEST_DIR"));
@@ -260,21 +326,5 @@ mod tests {
         assert!(streamline_ready(&dir));
         assert!(last.0 < 200 * 1024 * 1024);
         println!("fetched {} of {} bytes", last.0, last.1);
-    }
-}
-
-
-#[cfg(test)]
-mod range_tests {
-    use super::*;
-
-    #[test]
-    fn parses_content_range() {
-        assert_eq!(parse_content_range("bytes 0-4194303/10000000"), Some((0, 4_194_303, 10_000_000)));
-        assert_eq!(parse_content_range("bytes 4194304-5000000/10000000"), Some((4_194_304, 5_000_000, 10_000_000)));
-        assert_eq!(parse_content_range("bytes */10000000"), None);
-        assert_eq!(parse_content_range("0-10/100"), None);
-        assert_eq!(parse_content_range("bytes 10-2/100"), Some((10, 2, 100)));
-        assert_eq!(parse_content_range("bytes x-y/z"), None);
     }
 }
