@@ -295,7 +295,7 @@ fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, g
         }
         if first && !restarted && mark.exists() {
             restarted = true;
-            let _ = game_settings::apply(&cfg.data_dir(), &cfg.options);
+            game_settings::apply(&cfg.data_dir(), &cfg.options)?;
             emit_status(app, "preparing", "Restarting once after the first start");
             std::thread::sleep(std::time::Duration::from_secs(3));
             continue;
@@ -363,7 +363,7 @@ fn steps(app: &AppHandle, shared: &Shared) -> Result<(), String> {
     }
 
     emit_progress(app, "settings", "Applying your settings", String::new(), 0, 0);
-    let _ = game_settings::apply(&cfg.data_dir(), &cfg.options);
+    game_settings::apply(&cfg.data_dir(), &cfg.options)?;
 
     let version = engine::version().unwrap_or_default();
     let translator = engine::translator().unwrap_or_default();
@@ -381,7 +381,7 @@ fn steps(app: &AppHandle, shared: &Shared) -> Result<(), String> {
 
     emit_progress(app, "game", "Starting the game", String::new(), 0, 0);
     play(app, shared, &cfg, &specs, &game_dir)?;
-    let _ = game_settings::apply(&cfg.data_dir(), &cfg.options);
+    game_settings::apply(&cfg.data_dir(), &cfg.options)?;
     Ok(())
 }
 
