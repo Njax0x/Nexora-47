@@ -40,3 +40,38 @@ jobs:
       - name: Run Rust unit tests
         working-directory: launcher/src-tauri
         run: cargo test --locked --lib
+
+  portable-launcher:
+    name: Build portable Leila.exe (direct-play mode)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: launcher
+        run: npm ci
+      - name: Build Windows executable without optional engine
+        working-directory: launcher
+        run: npm run release
+      - name: Verify executable exists
+        shell: pwsh
+        run: |
+          $exe = "launcher/src-tauri/target/release/leila.exe"
+          if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
+          Get-Item $exe | Format-List FullName,Length,LastWriteTime
+          Get-FileHash $exe -Algorithm SHA256
+      - name: Upload portable executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexora-Leila-Windows
+          path: launcher/src-tauri/target/release/leila.exe
+          if-no-files-found: error
+          retention-days: 14
