@@ -36,6 +36,13 @@ struct Remote<'a> {
     progress: &'a mut dyn FnMut(u64),
 }
 
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let value = value.strip_prefix("bytes ")?;
+    let (range, total) = value.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+}
+
 impl<'a> Remote<'a> {
     fn open(url: &str, progress: &'a mut dyn FnMut(u64)) -> Result<Remote<'a>, String> {
         let agent = agent();
@@ -45,23 +52,66 @@ impl<'a> Remote<'a> {
             .get("content-length")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok())
-            .ok_or("the server did not say how big the file is")?;
+            .filter(|len| *len > 0)
+            .ok_or("the server did not return a valid file size")?;
         let url = head.get_uri().to_string();
         Ok(Remote { agent, url, len, pos: 0, buf_start: 0, buf: Vec::new(), fetched: 0, progress })
     }
 
     fn fill(&mut self) -> std::io::Result<()> {
-        let end = (self.pos + CHUNK).min(self.len) - 1;
+        let end = self.pos.saturating_add(CHUNK).min(self.len) - 1;
+        let expected = end - self.pos + 1;
         let mut response = self
             .agent
             .get(&self.url)
             .header("Range", &format!("bytes={}-{}", self.pos, end))
             .call()
             .map_err(std::io::Error::other)?;
-        let mut data = Vec::with_capacity((end - self.pos + 1) as usize);
-        response.body_mut().as_reader().read_to_end(&mut data)?;
+
+        // ZIP readers seek around the archive. Never accept a server that ignores Range and
+        // returns the entire archive: that can turn a small window read into a large allocation.
+        let content_range = response
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range);
+        if content_range != Some((self.pos, end, self.len)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the server returned an invalid byte range",
+            ));
+        }
+
+        if let Some(content_len) = response
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+        {
+            if content_len != expected {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the server returned an unexpected range length",
+                ));
+            }
+        }
+
+        let capacity = usize::try_from(expected).map_err(std::io::Error::other)?;
+        let mut data = Vec::with_capacity(capacity);
+        response
+            .body_mut()
+            .as_reader()
+            .take(expected + 1)
+            .read_to_end(&mut data)?;
+        if data.len() as u64 != expected {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the server returned an incomplete byte range",
+            ));
+        }
+
         self.buf_start = self.pos;
-        self.fetched += data.len() as u64;
+        self.fetched += expected;
         (self.progress)(self.fetched);
         self.buf = data;
         Ok(())
@@ -70,7 +120,7 @@ impl<'a> Remote<'a> {
 
 impl Read for Remote<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos >= self.len {
+        if out.is_empty() || self.pos >= self.len {
             return Ok(0);
         }
         let inside = self.pos >= self.buf_start && self.pos < self.buf_start + self.buf.len() as u64;
@@ -88,14 +138,17 @@ impl Read for Remote<'_> {
 impl Seek for Remote<'_> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         let next = match to {
-            SeekFrom::Start(n) => n as i64,
-            SeekFrom::End(n) => self.len as i64 + n,
-            SeekFrom::Current(n) => self.pos as i64 + n,
+            SeekFrom::Start(n) => i128::from(n),
+            SeekFrom::End(n) => i128::from(self.len) + i128::from(n),
+            SeekFrom::Current(n) => i128::from(self.pos) + i128::from(n),
         };
-        if next < 0 {
-            return Err(std::io::Error::other("seek before the start"));
+        if next < 0 || next > i128::from(self.len) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "seek is outside the remote file",
+            ));
         }
-        self.pos = next as u64;
+        self.pos = u64::try_from(next).map_err(std::io::Error::other)?;
         Ok(self.pos)
     }
 }
@@ -207,5 +260,21 @@ mod tests {
         assert!(streamline_ready(&dir));
         assert!(last.0 < 200 * 1024 * 1024);
         println!("fetched {} of {} bytes", last.0, last.1);
+    }
+}
+
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn parses_content_range() {
+        assert_eq!(parse_content_range("bytes 0-4194303/10000000"), Some((0, 4_194_303, 10_000_000)));
+        assert_eq!(parse_content_range("bytes 4194304-5000000/10000000"), Some((4_194_304, 5_000_000, 10_000_000)));
+        assert_eq!(parse_content_range("bytes */10000000"), None);
+        assert_eq!(parse_content_range("0-10/100"), None);
+        assert_eq!(parse_content_range("bytes 10-2/100"), Some((10, 2, 100)));
+        assert_eq!(parse_content_range("bytes x-y/z"), None);
     }
 }
