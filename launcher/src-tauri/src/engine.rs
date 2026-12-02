@@ -37,6 +37,16 @@ pub fn fsr_dir(install: &Path) -> PathBuf {
     dir(install).join("amd")
 }
 
+pub fn fsr_ready(install: &Path) -> bool {
+    let root = fsr_dir(install);
+    [
+        "amd_fidelityfx_loader_dx12.dll",
+        "amd_fidelityfx_framegeneration_dx12.dll",
+    ]
+    .iter()
+    .all(|name| root.join(name).is_file())
+}
+
 pub fn installed_version(install: &Path) -> Option<String> {
     std::fs::read_to_string(dir(install).join("engine.txt")).ok().and_then(|t| line(&t, 1))
 }
