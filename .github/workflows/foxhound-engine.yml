@@ -67,6 +67,7 @@ jobs:
             launcher/src-tauri/resources/engine/engine.txt
             launcher/src-tauri/resources/engine/LICENSE.txt
             launcher/src-tauri/resources/engine/THIRD_PARTY_NOTICES.md
+            launcher/src-tauri/resources/engine/amd/LICENSE.md
             engine/FOXHOUND_BASE
           if-no-files-found: error
           retention-days: 14
