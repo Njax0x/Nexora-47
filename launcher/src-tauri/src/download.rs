@@ -307,6 +307,27 @@ mod tests {
     }
 
     #[test]
+    fn replaces_existing_download_atomically() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nexora-download-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("runtime.dll");
+        let part = dir.join("runtime.part");
+        std::fs::write(&target, b"old runtime").unwrap();
+        std::fs::write(&part, b"new runtime").unwrap();
+
+        replace_file(&part, &target).unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"new runtime");
+        assert!(!part.exists());
+        assert!(!target.with_extension("previous").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn parses_only_valid_content_ranges() {
         assert_eq!(parse_content_range("bytes 0-4194303/10000000"), Some((0, 4_194_303, 10_000_000)));
         assert_eq!(parse_content_range("bytes 4194304-5000000/10000000"), Some((4_194_304, 5_000_000, 10_000_000)));
