@@ -254,6 +254,19 @@ fn preload(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs
     }
 }
 
+fn game_process_running() -> bool {
+    // Victory may hand the game off to a separate process and exit. Track the actual
+    // game executable too, otherwise Leila incorrectly returns to Play while it is open.
+    Command::new("tasklist")
+        .args(["/FI", &format!("IMAGENAME eq {GAME_EXE}"), "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .is_some_and(|s| s.to_ascii_lowercase().contains(&GAME_EXE.to_ascii_lowercase()))
+}
+
 fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
     let exe = engine::exe(&cfg.install_dir);
     let version = engine::version().unwrap_or_default();
@@ -261,7 +274,7 @@ fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, g
     let mut restarted = false;
     loop {
         let first = !mark.exists();
-        let (_, log) = log_file(cfg, "game")?;
+        let (log_path, log) = log_file(cfg, "game")?;
         let err = log.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = command(cfg, specs, &exe);
         if first && !restarted {
@@ -284,17 +297,44 @@ fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, g
             "running",
             if first && !restarted { "Playing. The first start of a new version restarts once after it loads." } else { "Playing" },
         );
-        loop {
+        let exit_status = loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
             let mut slot = shared.child.lock().unwrap();
             match slot.as_mut().map(|c| c.try_wait()) {
-                Some(Ok(Some(_))) | Some(Err(_)) => {
+                Some(Ok(Some(status))) => {
                     *slot = None;
-                    break;
+                    break status;
+                }
+                Some(Err(error)) => {
+                    *slot = None;
+                    return Err(format!("Could not monitor the game engine process: {error}. Log: {}", log_path.display()));
                 }
                 Some(Ok(None)) => continue,
                 None => return Ok(()),
             }
+        };
+
+        // Some engine builds launch game_scarlett_master.exe as a detached child.
+        // Do not mark the launcher idle just because the parent engine process ended.
+        let mut child_detected = false;
+        for _ in 0..20 {
+            if game_process_running() {
+                child_detected = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        if child_detected {
+            emit_status(app, "running", "Game process detected. Playing.");
+            while game_process_running() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            return Ok(());
+        }
+
+        if !exit_status.success() {
+            let code = exit_status.code().map_or_else(|| "unknown".to_string(), |c| c.to_string());
+            return Err(format!("The game engine exited with code {code} before the game process was detected. Game log: {}", log_path.display()));
         }
         if first && !restarted && mark.exists() {
             restarted = true;
