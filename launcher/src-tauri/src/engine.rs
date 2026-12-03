@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 mod embedded {
@@ -42,7 +43,20 @@ pub fn installed_version(install: &Path) -> Option<String> {
 }
 
 pub fn ready(install: &Path) -> bool {
-    exe(install).is_file() && installed_version(install).is_some() && installed_version(install) == version()
+    let binary = exe(install);
+    let expected_hash = embedded_text().and_then(|text| line(&text, 1));
+    let actual_hash = std::fs::read(&binary)
+        .ok()
+        .map(|bytes| format!("{:x}", Sha256::digest(&bytes)));
+
+    // The engine commit can stay the same while Leila's patches change the built exe.
+    // Checking only engine.txt's first line left an older victory.exe installed, even
+    // after a launcher update bundled a corrected binary (for example, one with preload).
+    binary.is_file()
+        && installed_version(install).is_some()
+        && installed_version(install) == version()
+        && expected_hash.is_some()
+        && actual_hash == expected_hash
 }
 
 pub fn unpack(install: &Path) -> Result<bool, String> {
