@@ -215,49 +215,77 @@ fn log_file(cfg: &Config, kind: &str) -> Result<(std::path::PathBuf, std::fs::Fi
 
 fn preload(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
     let exe = engine::exe(&cfg.install_dir);
-    let (_, mut log) = log_file(cfg, "preload")?;
-    // Keep engine diagnostics as well as progress output; shader and pipeline failures
-    // are commonly reported on stderr, and discarding it made preload failures opaque.
+    let (log_path, mut log) = log_file(cfg, "preload")?;
+    let title_exe = game_dir.join(GAME_EXE);
+    let shaders = Regex::new(r"^(\\d+) shaders in the cache").unwrap();
+    let pipelines_total = Regex::new(r"; (\\d+) to make").unwrap();
+    let pipeline_progress = Regex::new(r"^(\\d+) of (\\d+)").unwrap();
+
+    // Foxhound replaced the old "preload" subcommand with two explicit steps:
+    // "shaders" translates the title's shader containers; "warm --used" builds
+    // the host pipelines recorded by earlier runs. Calling the removed command
+    // makes clap exit with code 2 before doing any work.
+    emit_progress(app, "preload", "Translating shaders", "Scanning the game files".into(), 0, 0);
     let stderr_log = log.try_clone().map_err(|e| format!("could not open preload error log: {e}"))?;
     let mut cmd = command(cfg, specs, &exe);
-    cmd.arg("preload").arg(game_dir).stdout(Stdio::piped()).stderr(Stdio::from(stderr_log));
-    let mut child = cmd.spawn().map_err(|e| format!("could not start the engine: {e}"))?;
-    let stdout = child.stdout.take().ok_or("no output from the engine")?;
+    cmd.arg("shaders")
+        .arg(game_dir)
+        .env("VICTORY_TITLE_EXE", &title_exe)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(stderr_log));
+    let mut child = cmd.spawn().map_err(|e| format!("could not start shader translation: {e}"))?;
+    let stdout = child.stdout.take().ok_or("no output from shader translation")?;
     *shared.child.lock().unwrap() = Some(child);
 
-    let shaders = Regex::new(r"^(\d+) shaders in the cache").unwrap();
-    let to_make = Regex::new(r"; (\d+) to make, \d+ processes").unwrap();
-    let made = Regex::new(r"^(\d+) of (\d+), \d+ s$").unwrap();
-    let library_total = Regex::new(r"^into the pipeline library: (\d+) pipelines").unwrap();
-    let library = Regex::new(r"^(\d+) of (\d+) in the library").unwrap();
-    let mut pipelines_total = 0u64;
-    emit_progress(app, "preload", "Translating shaders", "Starting".into(), 0, 0);
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let _ = writeln!(log, "{line}");
         let line = line.trim();
         if let Some(c) = shaders.captures(line) {
             let n: u64 = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Translating shaders", format!("{n} shaders translated so far (about 25,800 in all)"), n, 0);
-        } else if let Some(c) = to_make.captures(line) {
-            pipelines_total = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Building pipelines", format!("0 of {pipelines_total}"), 0, pipelines_total);
-        } else if let Some(c) = made.captures(line) {
-            let (n, t): (u64, u64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(pipelines_total));
+            emit_progress(app, "preload", "Translating shaders", format!("{n} shaders translated"), n, 0);
+        }
+    }
+    let status = shared.child.lock().unwrap().take().map(|mut c| c.wait());
+    match status {
+        Some(Ok(s)) if s.success() => {}
+        Some(Ok(s)) => return Err(format!("shader translation stopped ({s}); see {}", log_path.display())),
+        Some(Err(e)) => return Err(format!("could not wait for shader translation: {e}; see {}", log_path.display())),
+        None => return Err(format!("shader translation was stopped; see {}", log_path.display())),
+    }
+
+    // Warm only pipelines that an earlier run actually used. On a first run
+    // there may be none; the command succeeds and the game compiles them as
+    // they are first encountered.
+    emit_progress(app, "preload", "Building pipelines", "Checking previously used pipelines".into(), 0, 0);
+    let stderr_log = log.try_clone().map_err(|e| format!("could not open pipeline error log: {e}"))?;
+    let mut cmd = command(cfg, specs, &exe);
+    cmd.arg("warm")
+        .arg("--used")
+        .env("VICTORY_TITLE_EXE", &title_exe)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(stderr_log));
+    let mut child = cmd.spawn().map_err(|e| format!("could not start pipeline warm-up: {e}"))?;
+    let stdout = child.stdout.take().ok_or("no output from pipeline warm-up")?;
+    *shared.child.lock().unwrap() = Some(child);
+
+    let mut total = 0u64;
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let _ = writeln!(log, "{line}");
+        let line = line.trim();
+        if let Some(c) = pipelines_total.captures(line) {
+            total = c[1].parse().unwrap_or(0);
+            emit_progress(app, "preload", "Building pipelines", format!("0 of {total}"), 0, total);
+        } else if let Some(c) = pipeline_progress.captures(line) {
+            let (n, t): (u64, u64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(total));
             emit_progress(app, "preload", "Building pipelines", format!("{n} of {t}"), n, t);
-        } else if let Some(c) = library_total.captures(line) {
-            let t: u64 = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Storing loading pipelines", format!("0 of {t}"), 0, t);
-        } else if let Some(c) = library.captures(line) {
-            let (n, t): (u64, u64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0));
-            emit_progress(app, "preload", "Storing loading pipelines", format!("{n} of {t}"), n, t);
         }
     }
     let status = shared.child.lock().unwrap().take().map(|mut c| c.wait());
     match status {
         Some(Ok(s)) if s.success() => Ok(()),
-        Some(Ok(s)) => Err(format!("the shader preload stopped ({s})")),
-        Some(Err(e)) => Err(e.to_string()),
-        None => Err("the shader preload was stopped".into()),
+        Some(Ok(s)) => Err(format!("pipeline warm-up stopped ({s}); see {}", log_path.display())),
+        Some(Err(e)) => Err(format!("could not wait for pipeline warm-up: {e}; see {}", log_path.display())),
+        None => Err(format!("pipeline warm-up was stopped; see {}", log_path.display())),
     }
 }
 
