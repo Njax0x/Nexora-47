@@ -41,8 +41,8 @@ jobs:
         working-directory: launcher/src-tauri
         run: cargo test --locked --lib
 
-  portable-launcher:
-    name: Build portable Leila.exe (direct-play mode)
+  bundled-launcher:
+    name: Build bundled Leila.exe (Victory engine included)
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -55,10 +55,27 @@ jobs:
           cache-dependency-path: launcher/package-lock.json
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Build Victory engine and runtime resources
+        shell: pwsh
+        run: .\engine\build.ps1
+      - name: Verify bundled engine and shader preload command
+        shell: pwsh
+        run: |
+          $engineDir = "launcher/src-tauri/resources/engine"
+          $engineExe = Join-Path $engineDir "victory.exe"
+          $metadata = Join-Path $engineDir "engine.txt"
+          foreach ($path in @($engineExe, $metadata, (Join-Path $engineDir "amd/amd_fidelityfx_loader_dx12.dll"), (Join-Path $engineDir "amd/amd_fidelityfx_framegeneration_dx12.dll"))) {
+            if (-not (Test-Path $path)) { throw "Missing bundled engine resource: $path" }
+          }
+          $lines = Get-Content $metadata
+          $actualHash = (Get-FileHash $engineExe -Algorithm SHA256).Hash.ToLower()
+          if ($lines.Count -lt 2 -or $lines[1].Trim() -ne $actualHash) { throw "engine.txt SHA-256 does not match victory.exe" }
+          & $engineExe preload --help
+          if ($LASTEXITCODE -ne 0) { throw "Bundled Victory engine does not accept the preload command" }
       - name: Install frontend dependencies
         working-directory: launcher
         run: npm ci
-      - name: Build Windows executable without optional engine
+      - name: Build bundled Windows executable
         working-directory: launcher
         run: npm run release
       - name: Verify executable exists
@@ -68,10 +85,10 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
           Get-Item $exe | Format-List FullName,Length,LastWriteTime
           Get-FileHash $exe -Algorithm SHA256
-      - name: Upload portable executable
+      - name: Upload bundled executable
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-Leila-Windows
+          name: Nexora-Leila-Windows-Bundled
           path: launcher/src-tauri/target/release/leila.exe
           if-no-files-found: error
           retention-days: 14
