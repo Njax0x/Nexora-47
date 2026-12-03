@@ -43,7 +43,7 @@ jobs:
       - name: Download and validate official NVIDIA Streamline runtime
         working-directory: launcher/src-tauri
         env:
-          LEILA_TEST_DIR: ${{ runner.temp }}\\streamline-runtime
+          LEILA_TEST_DIR: ${{ runner.temp }}/streamline-runtime
         run: cargo test --locked --lib downloads_streamline -- --ignored --nocapture
 
   portable-launcher:
