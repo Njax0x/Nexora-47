@@ -1,6 +1,5 @@
 use crate::config::{Config, GAME_EXE};
 use crate::{download, engine, game_settings, system};
-use regex::Regex;
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -206,52 +205,75 @@ fn log_file(cfg: &Config, kind: &str) -> Result<(std::path::PathBuf, std::fs::Fi
     Ok((path, file))
 }
 
-fn preload(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
+fn run_preload_command(
+    app: &AppHandle,
+    shared: &Shared,
+    cfg: &Config,
+    specs: &system::Specs,
+    log: &mut std::fs::File,
+    log_path: &Path,
+    name: &str,
+    paths: &[&Path],
+) -> Result<(), String> {
     let exe = engine::exe(&cfg.install_dir);
-    let (_, mut log) = log_file(cfg, "preload")?;
-    // Keep engine diagnostics as well as progress output; shader and pipeline failures
-    // are commonly reported on stderr, and discarding it made preload failures opaque.
     let stderr_log = log.try_clone().map_err(|e| format!("could not open preload error log: {e}"))?;
     let mut cmd = command(cfg, specs, &exe);
-    cmd.arg("preload").arg(game_dir).stdout(Stdio::piped()).stderr(Stdio::from(stderr_log));
-    let mut child = cmd.spawn().map_err(|e| format!("could not start the engine: {e}"))?;
-    let stdout = child.stdout.take().ok_or("no output from the engine")?;
+    cmd.arg(name);
+    for path in paths {
+        cmd.arg(path);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::from(stderr_log));
+
+    let mut child = cmd.spawn().map_err(|e| format!("could not start Victory {name}: {e}"))?;
+    let stdout = child.stdout.take().ok_or_else(|| format!("Victory {name} did not provide output"))?;
     *shared.child.lock().unwrap() = Some(child);
 
-    let shaders = Regex::new(r"^(\d+) shaders in the cache").unwrap();
-    let to_make = Regex::new(r"; (\d+) to make, \d+ processes").unwrap();
-    let made = Regex::new(r"^(\d+) of (\d+), \d+ s$").unwrap();
-    let library_total = Regex::new(r"^into the pipeline library: (\d+) pipelines").unwrap();
-    let library = Regex::new(r"^(\d+) of (\d+) in the library").unwrap();
-    let mut pipelines_total = 0u64;
-    emit_progress(app, "preload", "Translating shaders", "Starting".into(), 0, 0);
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        let _ = writeln!(log, "{line}");
-        let line = line.trim();
-        if let Some(c) = shaders.captures(line) {
-            let n: u64 = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Translating shaders", format!("{n} shaders translated so far (about 25,800 in all)"), n, 0);
-        } else if let Some(c) = to_make.captures(line) {
-            pipelines_total = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Building pipelines", format!("0 of {pipelines_total}"), 0, pipelines_total);
-        } else if let Some(c) = made.captures(line) {
-            let (n, t): (u64, u64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(pipelines_total));
-            emit_progress(app, "preload", "Building pipelines", format!("{n} of {t}"), n, t);
-        } else if let Some(c) = library_total.captures(line) {
-            let t: u64 = c[1].parse().unwrap_or(0);
-            emit_progress(app, "preload", "Storing loading pipelines", format!("0 of {t}"), 0, t);
-        } else if let Some(c) = library.captures(line) {
-            let (n, t): (u64, u64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0));
-            emit_progress(app, "preload", "Storing loading pipelines", format!("{n} of {t}"), n, t);
-        }
+        writeln!(log, "[{name}] {line}").map_err(|e| format!("could not write preload log: {e}"))?;
+        emit_progress(
+            app,
+            "preload",
+            if name == "shaders" { "Translating shaders" } else { "Building recorded pipelines" },
+            line,
+            0,
+            0,
+        );
     }
+
     let status = shared.child.lock().unwrap().take().map(|mut c| c.wait());
     match status {
         Some(Ok(s)) if s.success() => Ok(()),
-        Some(Ok(s)) => Err(format!("the shader preload stopped ({s})")),
-        Some(Err(e)) => Err(e.to_string()),
-        None => Err("the shader preload was stopped".into()),
+        Some(Ok(s)) => Err(format!("Victory {name} stopped ({s}). Log: {}", log_path.display())),
+        Some(Err(e)) => Err(format!("could not wait for Victory {name}: {e}")),
+        None => Err(format!("Victory {name} was stopped")),
     }
+}
+
+fn preload(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
+    let (log_path, mut log) = log_file(cfg, "preload")?;
+
+    // The current Victory CLI has no "preload" subcommand. Shader translation and
+    // pipeline warming are separate commands; keep them in one logged preparation stage.
+    emit_progress(app, "preload", "Translating shaders", "Starting shader translation".into(), 0, 0);
+    run_preload_command(app, shared, cfg, specs, &mut log, &log_path, "shaders", &[game_dir])?;
+
+    emit_progress(app, "preload", "Building recorded pipelines", "Starting pipeline warm-up".into(), 0, 0);
+    run_preload_command(app, shared, cfg, specs, &mut log, &log_path, "warm", &[])?;
+
+    Ok(())
+}
+
+fn game_process_running() -> bool {
+    // Victory may hand the game off to a separate process and exit. Track the actual
+    // game executable too, otherwise Leila incorrectly returns to Play while it is open.
+    Command::new("tasklist")
+        .args(["/FI", &format!("IMAGENAME eq {GAME_EXE}"), "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .is_some_and(|s| s.to_ascii_lowercase().contains(&GAME_EXE.to_ascii_lowercase()))
 }
 
 fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, game_dir: &Path) -> Result<(), String> {
@@ -261,7 +283,7 @@ fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, g
     let mut restarted = false;
     loop {
         let first = !mark.exists();
-        let (_, log) = log_file(cfg, "game")?;
+        let (log_path, log) = log_file(cfg, "game")?;
         let err = log.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = command(cfg, specs, &exe);
         if first && !restarted {
@@ -284,17 +306,44 @@ fn play(app: &AppHandle, shared: &Shared, cfg: &Config, specs: &system::Specs, g
             "running",
             if first && !restarted { "Playing. The first start of a new version restarts once after it loads." } else { "Playing" },
         );
-        loop {
+        let exit_status = loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
             let mut slot = shared.child.lock().unwrap();
             match slot.as_mut().map(|c| c.try_wait()) {
-                Some(Ok(Some(_))) | Some(Err(_)) => {
+                Some(Ok(Some(status))) => {
                     *slot = None;
-                    break;
+                    break status;
+                }
+                Some(Err(error)) => {
+                    *slot = None;
+                    return Err(format!("Could not monitor the game engine process: {error}. Log: {}", log_path.display()));
                 }
                 Some(Ok(None)) => continue,
                 None => return Ok(()),
             }
+        };
+
+        // Some engine builds launch game_scarlett_master.exe as a detached child.
+        // Do not mark the launcher idle just because the parent engine process ended.
+        let mut child_detected = false;
+        for _ in 0..20 {
+            if game_process_running() {
+                child_detected = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        if child_detected {
+            emit_status(app, "running", "Game process detected. Playing.");
+            while game_process_running() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            return Ok(());
+        }
+
+        if !exit_status.success() {
+            let code = exit_status.code().map_or_else(|| "unknown".to_string(), |c| c.to_string());
+            return Err(format!("The game engine exited with code {code} before the game process was detected. Game log: {}", log_path.display()));
         }
         if first && !restarted && mark.exists() {
             restarted = true;
