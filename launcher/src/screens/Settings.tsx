@@ -264,6 +264,16 @@ export function Settings({
                       <Choice value={o.fpsCap === 30 ? 30 : 0} onChange={(v) => set({ fpsCap: v })} options={[{ value: 30, label: "Steady 30" }, { value: 0, label: "Unlocked" }]} />
                     </Row>
                   </Card>
+                  <Card title="NVIDIA Streamline">
+                    <Row
+                      title="DLSS runtime"
+                      hint={view.dlssReady
+                        ? "All eight required 64-bit runtime DLLs passed validation."
+                        : "Not installed yet. The launcher downloads and verifies it automatically when DLSS is enabled and you start the game."}
+                    >
+                      <strong>{view.dlssReady ? "Verified" : "Not installed"}</strong>
+                    </Row>
+                  </Card>
                   <Card title="Picture">
                     <Row title="Brightness">
                       <Range value={g.gamma} min={0} max={30} step={1} onChange={(v) => setG({ gamma: v })} />
