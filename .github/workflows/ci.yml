@@ -40,6 +40,11 @@ jobs:
       - name: Run Rust unit tests
         working-directory: launcher/src-tauri
         run: cargo test --locked --lib
+      - name: Download and validate official NVIDIA Streamline runtime
+        working-directory: launcher/src-tauri
+        env:
+          LEILA_TEST_DIR: ${{ runner.temp }}/streamline-runtime
+        run: cargo test --locked --lib downloads_streamline -- --ignored --nocapture
 
   portable-launcher:
     name: Build portable Leila.exe (direct-play mode)

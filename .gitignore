@@ -6,3 +6,4 @@ launcher/src-tauri/resources/engine/
 engine/work/
 *.log
 launcher/src/assets/local/
+engine/foxhound-work/

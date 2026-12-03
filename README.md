@@ -148,6 +148,12 @@ If the hash is not the one in the release notes, do not run the file. Leila is o
 - Discord: **https://discord.gg/5TTPDJ26z**
 - Bugs: open an issue on this repository's [Issues](https://github.com/tshadofr/Leila/issues) page with what happened, your PC (CPU, GPU, RAM, Windows version), your Leila version and the newest log from the `logs` folder in the install folder (Settings, Engine, Open logs).
 
+## Experimental Foxhound engine build
+
+An optional Windows build can compile the Victory engine from the pinned Foxhound source revision and embed it in a portable launcher. It is kept separate from the existing engine path because Nexora's older title-specific patches have not been rebased onto Foxhound, and Foxhound requires an external title profile for some title-specific features.
+
+See [the integration notes](docs/FOXHOUND_INTEGRATION.md) and run the **Foxhound engine bundle** workflow for the experimental artifact. Do not treat it as a verified performance upgrade until it has been tested in-game.
+
 ## License
 
 GNU General Public License v3.0, the same as the engine. See `LICENSE`.

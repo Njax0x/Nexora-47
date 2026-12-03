@@ -243,25 +243,35 @@ export function Settings({
                     )}
                   </Card>
                   <Card title="Frames">
-                    <Row title="Frame generation" hint="DLSS needs an RTX 40 or 50. FSR 3 needs DLSS on.">
+                    <Row title="Frame generation" hint="DLSS Frame Generation needs RTX 40+. FSR 3 needs Series S upscaling or DLSS on.">
                       <Choice
                         value={o.frameGen}
-                        disabled={!rtx || o.dlss === "off"}
+                        disabled={!gpu}
                         onChange={(v) => set({ frameGen: v })}
                         options={[
                           { value: "off", label: "Off" },
                           { value: "dlss", label: "DLSS", disabled: !rtx40 },
-                          { value: "fsr", label: "FSR 3" },
+                          { value: "fsr", label: "FSR 3", disabled: o.console === "series-x" && o.dlss === "off" },
                         ]}
                       />
                     </Row>
                     {o.frameGen === "dlss" && (
-                      <Row title="Generated frames" hint="3x and 4x need an RTX 50.">
-                        <Choice value={o.frameGenX} onChange={(v) => set({ frameGenX: v })} options={[{ value: 2, label: "2x" }, { value: 3, label: "3x", disabled: !rtx50 }, { value: 4, label: "4x", disabled: !rtx50 }]} />
+                      <Row title="Generated frames" hint="3x to 6x Multi Frame Generation needs an RTX 50.">
+                        <Choice value={o.frameGenX} onChange={(v) => set({ frameGenX: v })} options={[{ value: 2, label: "2x" }, { value: 3, label: "3x", disabled: !rtx50 }, { value: 4, label: "4x", disabled: !rtx50 }, { value: 5, label: "5x", disabled: !rtx50 }, { value: 6, label: "6x", disabled: !rtx50 }]} />
                       </Row>
                     )}
                     <Row title="Frame pacing" hint="The game runs at 30 fps at most.">
                       <Choice value={o.fpsCap === 30 ? 30 : 0} onChange={(v) => set({ fpsCap: v })} options={[{ value: 30, label: "Steady 30" }, { value: 0, label: "Unlocked" }]} />
+                    </Row>
+                  </Card>
+                  <Card title="NVIDIA Streamline">
+                    <Row
+                      title="DLSS runtime"
+                      hint={view.dlssReady
+                        ? "All eight required 64-bit runtime DLLs passed validation."
+                        : "Not installed yet. The launcher downloads and verifies it automatically when DLSS is enabled and you start the game."}
+                    >
+                      <strong>{view.dlssReady ? "Verified" : "Not installed"}</strong>
                     </Row>
                   </Card>
                   <Card title="Picture">
