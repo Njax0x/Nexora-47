@@ -190,7 +190,7 @@ fn valid_pe64_dll(path: &Path) -> bool {
     }
 
     let mut header = [0u8; 26];
-    if file.read_exact(&mut header).is_err() || &header[..4] != b"PE\\0\\0" {
+    if file.read_exact(&mut header).is_err() || &header[..4] != b"PE\0\0" {
         return false;
     }
     let machine = u16::from_le_bytes([header[4], header[5]]);
@@ -364,7 +364,7 @@ mod tests {
         let mut bytes = vec![0u8; 160];
         bytes[..2].copy_from_slice(b"MZ");
         bytes[0x3c..0x40].copy_from_slice(&(64u32).to_le_bytes());
-        bytes[64..68].copy_from_slice(b"PE\\0\\0");
+        bytes[64..68].copy_from_slice(b"PE\0\0");
         bytes[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
         bytes[86..88].copy_from_slice(&0x2000u16.to_le_bytes());
         bytes[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
