@@ -3,6 +3,7 @@ use std::path::Path;
 use ureq::ResponseExt;
 
 pub const STREAMLINE_TAG: &str = "v2.14.16";
+pub const STREAMLINE_ARCHIVE_SIZE: u64 = 276_016_170;
 pub const STREAMLINE_FILES: [&str; 8] = [
     "sl.interposer.dll",
     "sl.common.dll",
@@ -58,6 +59,11 @@ impl<'a> Remote<'a> {
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|len| *len > 0)
             .ok_or("the server did not return a valid file size")?;
+        if len != STREAMLINE_ARCHIVE_SIZE {
+            return Err(format!(
+                "NVIDIA Streamline {STREAMLINE_TAG} archive size mismatch: expected {STREAMLINE_ARCHIVE_SIZE} bytes, received {len}."
+            ));
+        }
         let url = head.get_uri().to_string();
         Ok(Remote { agent, url, len, pos: 0, buf_start: 0, buf: Vec::new(), fetched: 0, progress })
     }
