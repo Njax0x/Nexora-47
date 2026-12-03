@@ -175,51 +175,99 @@ fn wanted(name: &str) -> Option<String> {
     None
 }
 
+fn valid_pe64_dll(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    if meta.len() < 128 { return false; }
+
+    let mut dos = [0u8; 64];
+    if file.read_exact(&mut dos).is_err() || &dos[..2] != b"MZ" { return false; }
+    let pe_offset = u32::from_le_bytes([dos[0x3c], dos[0x3d], dos[0x3e], dos[0x3f]]) as u64;
+    if pe_offset > meta.len().saturating_sub(26) || file.seek(SeekFrom::Start(pe_offset)).is_err() {
+        return false;
+    }
+
+    let mut header = [0u8; 26];
+    if file.read_exact(&mut header).is_err() || &header[..4] != b"PE\\0\\0" {
+        return false;
+    }
+    let machine = u16::from_le_bytes([header[4], header[5]]);
+    let characteristics = u16::from_le_bytes([header[22], header[23]]);
+    let optional_magic = u16::from_le_bytes([header[24], header[25]]);
+    machine == 0x8664 && optional_magic == 0x20b && (characteristics & 0x2000) != 0
+}
+
 pub fn streamline(into: &Path, report: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
     let url = format!("https://github.com/NVIDIA-RTX/Streamline/releases/download/{STREAMLINE_TAG}/streamline-sdk-{STREAMLINE_TAG}.zip");
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
-    let total = std::cell::Cell::new(0u64);
-    let mut seen = |fetched: u64| report(fetched, total.get().max(fetched));
-    let remote = Remote::open(&url, &mut seen)?;
-    let mut archive = zip::ZipArchive::new(remote).map_err(|e| e.to_string())?;
-    let mut picks = Vec::new();
-    let mut size = 0u64;
-    for i in 0..archive.len() {
-        let entry = archive.by_index_raw(i).map_err(|e| e.to_string())?;
-        if entry.is_dir() {
-            continue;
-        }
-        if let Some(target) = wanted(entry.name()) {
-            size += entry.compressed_size() + 512;
-            picks.push((i, target));
-        }
+    let staging = into.join(".streamline-staging");
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
     }
-    total.set(size + 65536);
-    for (i, target) in picks {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let part = into.join(format!("{target}.part"));
-        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        let write_result = std::io::copy(&mut entry, &mut out)
-            .and_then(|_| out.flush())
-            .map_err(|e| e.to_string());
-        drop(out);
-        if let Err(error) = write_result {
-            let _ = std::fs::remove_file(&part);
-            return Err(error);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+
+    let result = (|| -> Result<(), String> {
+        let total = std::cell::Cell::new(0u64);
+        let mut seen = |fetched: u64| report(fetched, total.get().max(fetched));
+        let remote = Remote::open(&url, &mut seen)?;
+        let mut archive = zip::ZipArchive::new(remote).map_err(|e| e.to_string())?;
+        let mut picks = Vec::new();
+        let mut size = 0u64;
+        for i in 0..archive.len() {
+            let entry = archive.by_index_raw(i).map_err(|e| e.to_string())?;
+            if entry.is_dir() { continue; }
+            if let Some(target) = wanted(entry.name()) {
+                if picks.iter().any(|(_, name): &(usize, String)| name == &target) {
+                    return Err(format!("NVIDIA's archive contains duplicate runtime file: {target}"));
+                }
+                size = size.saturating_add(entry.compressed_size()).saturating_add(512);
+                picks.push((i, target));
+            }
         }
-        if let Err(error) = replace_file(&part, &into.join(&target)) {
-            let _ = std::fs::remove_file(&part);
-            return Err(error);
+        total.set(size.saturating_add(65536));
+
+        for (i, target) in picks {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            let path = staging.join(&target);
+            let part = staging.join(format!("{target}.part"));
+            let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+            let write_result = std::io::copy(&mut entry, &mut out)
+                .and_then(|_| out.flush())
+                .map_err(|e| e.to_string());
+            drop(out);
+            if let Err(error) = write_result {
+                let _ = std::fs::remove_file(&part);
+                return Err(error);
+            }
+            std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
-    }
-    if !into.join("sl.interposer.dll").is_file() {
-        return Err("NVIDIA's archive did not have the DLSS files".into());
-    }
-    Ok(())
+
+        for name in STREAMLINE_FILES {
+            let path = staging.join(name);
+            if !valid_pe64_dll(&path) {
+                return Err(format!("NVIDIA Streamline runtime is missing or is not a valid 64-bit Windows DLL: {name}"));
+            }
+        }
+
+        for entry in std::fs::read_dir(&staging).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                let name = entry.file_name();
+                let to = into.join(name);
+                replace_file(&entry.path(), &to)?;
+            }
+        }
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_dir_all(&staging);
+    result
 }
 
 pub fn streamline_ready(dir: &Path) -> bool {
-    STREAMLINE_FILES.iter().all(|f| dir.join(f).is_file())
+    STREAMLINE_FILES.iter().all(|name| valid_pe64_dll(&dir.join(name)))
 }
 
 /// Replace a downloaded file without discarding the previous copy if the final rename fails.
@@ -304,6 +352,28 @@ mod tests {
         assert_eq!(wanted("bin/x64/sl.imgui.dll"), None);
         assert_eq!(wanted("license.txt").as_deref(), Some("streamline.license.txt"));
         assert_eq!(wanted("bin/x64/nvngx_dlss.license.txt").as_deref(), Some("nvngx_dlss.license.txt"));
+    }
+
+    #[test]
+    fn accepts_only_x64_pe_dlls() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("nexora-pe-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("runtime.dll");
+        let mut bytes = vec![0u8; 160];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&(64u32).to_le_bytes());
+        bytes[64..68].copy_from_slice(b"PE\\0\\0");
+        bytes[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
+        bytes[86..88].copy_from_slice(&0x2000u16.to_le_bytes());
+        bytes[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+        std::fs::write(&dll, &bytes).unwrap();
+        assert!(valid_pe64_dll(&dll));
+        bytes[68..70].copy_from_slice(&0x014cu16.to_le_bytes());
+        std::fs::write(&dll, &bytes).unwrap();
+        assert!(!valid_pe64_dll(&dll));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
